@@ -19,9 +19,10 @@ grant anon, authenticated, service_role to authenticator;
 
 create schema auth;
 create table auth.users (
-  id         uuid primary key,
-  email      text,
-  created_at timestamptz not null default now()
+  id           uuid primary key,
+  email        text,
+  created_at   timestamptz not null default now(),
+  banned_until timestamptz
 );
 
 create function auth.uid() returns uuid language sql stable as $$

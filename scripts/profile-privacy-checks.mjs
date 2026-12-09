@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Tests the profile privacy rollout, reactions-as-yourself.sql and
-// notices-as-yourself.sql (all in supabase/rollout) on a throwaway Postgres
-// made for the run and deleted after it. Never touches the live database.
+// Tests the profile privacy rollout, reactions-as-yourself.sql,
+// notices-as-yourself.sql and reports-and-admins.sql (all in supabase/rollout)
+// on a throwaway Postgres made for the run and deleted after it. Never touches
+// the live database.
 //
 //   npm run test:db
 //
@@ -11,7 +12,8 @@
 // (supabase/tests/supabase-stubs.sql) and three made-up people
 // (supabase/tests/seed.sql), then runs every check below as each phase lands:
 // before any step, after step 1, after reactions-as-yourself.sql, after
-// notices-as-yourself.sql, after step 2 and after step 3. The reactions and
+// notices-as-yourself.sql, after step 2, after reports-and-admins.sql (which
+// needs step 2) and after step 3. The reactions and
 // notices files don't depend on the steps and can run live in any order with
 // them; here they run between steps 1 and 2.
 //
@@ -41,7 +43,7 @@ const PEOPLE = {
 };
 const { sam: SAM, dana: DANA, ellen: ELLEN, mike: MIKE } = PEOPLE;
 
-const PHASES = ['before', 'step 1', 'reactions', 'notices', 'step 2', 'step 3'];
+const PHASES = ['before', 'step 1', 'reactions', 'notices', 'step 2', 'reports', 'step 3'];
 const all = (value) => Object.fromEntries(PHASES.map((p) => [p, value]));
 const from = (first) => Object.fromEntries(PHASES.map((p) => [p, PHASES.indexOf(p) >= PHASES.indexOf(first)]));
 const until = (last) => Object.fromEntries(PHASES.map((p) => [p, PHASES.indexOf(p) <= PHASES.indexOf(last)]));
@@ -62,6 +64,22 @@ const notice = ({ from: actor, name, username }) => `insert into public.activity
   ) values ('${SAM}', '${actor}', ${sqlText(name)}, ${sqlText(username)}, 'reaction', '💙', '${OPEN_SKY}', '${SAM}', 'Open sky')`;
 const noticeTo = (target, actor) => `select actor_display_name, actor_username, dream_title_snapshot, emoji
   from public.activity where target_user_id = '${target}' and actor_id = '${actor}'`;
+
+// A report about something, from Ellen unless said otherwise, with Dana as the
+// admin. Both need reports-and-admins.sql; before it, this does nothing.
+const reported = (type, id, by = ELLEN) => `do $$ begin
+    if to_regclass('public.admins') is not null then
+      insert into public.admins (user_id) values ('${DANA}') on conflict do nothing;
+      perform public.add_safety_report('${by}', '{"targetType": "${type}", "targetId": "${id}", "reason": "Spam"}');
+    end if;
+  end $$;`;
+// Dana takes a dream down before the check runs as someone else.
+const takenDown = (dreamId) => `do $$ begin
+    if to_regclass('public.admins') is not null then
+      perform set_config('request.jwt.claims', '{"sub": "${DANA}", "role": "authenticated"}', true);
+      perform public.admin_handle_report('dream', '${dreamId}', 'remove');
+    end if;
+  end $$;`;
 
 // ── The checks ───────────────────────────────────────────────────────────────
 // sql:   what runs as `who`. Its rows come back as `rows`.
@@ -322,7 +340,7 @@ const checks = [
     who: 'anon',
     sql: "select email from public.profiles where normalized_username = 'dana'",
     ok: (r) => value(r) === 'dana@example.com',
-    holds: until('step 2'),
+    holds: until('reports'),
   },
   {
     group: '1.3.2 keeps working',
@@ -330,7 +348,7 @@ const checks = [
     who: 'anon',
     sql: "select id from public.profiles where normalized_username = 'newname'",
     ok: (r) => works(r) && !r.rows.length,
-    holds: until('step 2'),
+    holds: until('reports'),
   },
   {
     group: '1.3.2 keeps working',
@@ -338,7 +356,7 @@ const checks = [
     who: 'sam',
     sql: `select * from public.profiles where id = '${SAM}'`,
     ok: (r) => works(r) && r.rows[0]?.email === 'sam@example.com' && r.rows[0]?.settings?.blockedUserIds?.length === 1,
-    holds: until('step 2'),
+    holds: until('reports'),
   },
   {
     group: '1.3.2 keeps working',
@@ -346,7 +364,7 @@ const checks = [
     who: 'sam',
     sql: `select p.subscription, p.dream_memory, p.dream_memory_updated_at from public.profiles p where p.id = '${SAM}'`,
     ok: (r) => works(r) && r.rows[0]?.dream_memory === 'Sam keeps dreaming about a red door.' && r.rows[0]?.subscription?.tier === 'premium',
-    holds: until('step 2'),
+    holds: until('reports'),
   },
   {
     group: '1.3.2 keeps working',
@@ -355,7 +373,7 @@ const checks = [
     sql: `select * from public.profiles where id = '${SAM}'`,
     ok: (r) => works(r) && r.rows[0]?.username === 'Sam' && r.rows[0]?.settings?.bio === 'Lucid most nights.'
       && r.rows[0]?.subscription?.tier === 'premium' && r.rows[0]?.follower_ids?.length === 1,
-    holds: until('step 2'),
+    holds: until('reports'),
   },
   {
     group: '1.3.2 keeps working',
@@ -363,7 +381,7 @@ const checks = [
     who: 'ellen',
     sql: `select * from public.profiles where id in ('${SAM}', '${DANA}')`,
     ok: (r) => works(r) && r.rows.length === 2,
-    holds: until('step 2'),
+    holds: until('reports'),
   },
   {
     group: '1.3.2 keeps working',
@@ -372,7 +390,7 @@ const checks = [
     sql: `select id, display_name, username, photo_url, avatar_icon, avatar_background, avatar_color, subscription
           from public.profiles where (display_name ilike '%a%' or username ilike '%a%') and id <> '${ELLEN}' limit 15`,
     ok: (r) => works(r) && r.rows.length === 2,
-    holds: until('step 2'),
+    holds: until('reports'),
   },
   {
     group: '1.3.2 keeps working',
@@ -623,14 +641,191 @@ const checks = [
   },
   {
     group: 'The server',
-    name: 'files a safety report where only it can read it',
+    name: "files a safety report on the reporter's row, until reports has its table",
     who: 'service',
     sql: `select public.add_safety_report('${ELLEN}', '{"targetId": "z", "reason": "spam"}')`,
     after: `select coalesce(
               (select safety_reports from public.profile_private where id = '${ELLEN}'),
               (select settings -> 'safetyReports' from public.profiles where id = '${ELLEN}')) -> 0 ->> 'reason' as reason`,
     ok: ({ error, after }) => !error && after?.[0]?.reason === 'spam',
-    holds: from('step 1'),
+    holds: { ...from('step 1'), reports: false, 'step 3': false },
+  },
+
+  // reports-and-admins.sql. Dana is the admin; Ellen reported Sam.
+  ...['admin_reports(false)', `admin_handle_report('dream', '${OPEN_SKY}', 'remove')`, `admin_set_suspended('${SAM}', true)`].flatMap((call) => (
+    ['anon', 'ellen'].map((who) => ({
+      group: "Someone who isn't an admin",
+      name: `${who === 'anon' ? 'signed out' : 'signed in'}, calls ${call.split('(')[0]}`,
+      who,
+      setup: reported('dream', OPEN_SKY),
+      sql: `select public.${call}`,
+      ok: ({ error }) => Boolean(error),
+      holds: all(true),
+    }))
+  )),
+  ...['admins', 'reports', 'takedowns'].map((table) => ({
+    group: "Someone who isn't an admin",
+    name: `reads the ${table} table`,
+    who: 'ellen',
+    setup: reported('dream', OPEN_SKY),
+    sql: `select * from public.${table}`,
+    ok: ({ error }) => Boolean(error),
+    holds: all(true),
+  })),
+  {
+    group: "Someone who isn't an admin",
+    name: 'makes themselves an admin',
+    who: 'ellen',
+    sql: `insert into public.admins (user_id) values ('${ELLEN}')`,
+    ok: ({ error }) => Boolean(error),
+    holds: all(true),
+  },
+  {
+    group: "Someone who isn't an admin",
+    name: 'files a report as someone else, around the server',
+    who: 'ellen',
+    sql: `select public.add_safety_report('${DANA}', '{"targetType": "dream", "targetId": "${OPEN_SKY}", "reason": "Spam"}')`,
+    ok: ({ error }) => Boolean(error),
+    holds: all(true),
+  },
+  {
+    group: "Someone who isn't an admin",
+    name: 'shares their dream again after an admin takes it down',
+    who: 'sam',
+    setup: `${reported('dream', OPEN_SKY)}
+      ${takenDown(OPEN_SKY)}`,
+    sql: `update public.dreams set visibility = 'public' where id = '${OPEN_SKY}'`,
+    ok: ({ error }) => /taken down/.test(error || ''),
+    holds: from('reports'),
+  },
+  {
+    group: 'An admin',
+    name: 'is told how many are waiting',
+    who: 'dana',
+    setup: reported('dream', OPEN_SKY),
+    sql: 'select public.open_report_count() as n',
+    ok: (r) => value(r) === 1,
+    holds: from('reports'),
+  },
+  {
+    group: 'An admin',
+    name: 'is the only one told: anyone else gets null',
+    who: 'ellen',
+    setup: reported('dream', OPEN_SKY),
+    sql: 'select public.open_report_count() as n',
+    ok: ({ error, rows }) => !error && rows.length === 1 && rows[0].n === null,
+    holds: from('reports'),
+  },
+  {
+    group: 'An admin',
+    name: 'sees one entry for a dream two people reported, as it was then',
+    who: 'dana',
+    setup: `${reported('dream', OPEN_SKY)}
+      ${reported('dream', OPEN_SKY)}
+      ${reported('dream', OPEN_SKY, DANA)}
+      update public.dreams set content = 'Nothing to see.' where id = '${OPEN_SKY}';`,
+    sql: 'select public.admin_reports(false) as list',
+    ok: (r) => {
+      const [card, ...rest] = value(r);
+      return rest.length === 0 && card.reports.length === 2 && card.snapshot.content === 'Flying.' && card.person.username === 'Sam'
+        && card.exists && !card.takenDown && card.visibility === 'public' && !card.person.suspended;
+    },
+    holds: from('reports'),
+  },
+  {
+    group: 'An admin',
+    name: 'leaves a dream up, and the report is dealt with',
+    who: 'dana',
+    setup: reported('dream', OPEN_SKY),
+    sql: `select public.admin_handle_report('dream', '${OPEN_SKY}', 'keep');
+          select public.open_report_count() as open, public.admin_reports(true) -> 0 ->> 'outcome' as outcome`,
+    after: `select visibility from public.dreams where id = '${OPEN_SKY}'`,
+    ok: ({ rows, after }) => rows?.[0]?.open === 0 && rows[0].outcome === 'kept' && after?.[0]?.visibility === 'public',
+    holds: from('reports'),
+  },
+  {
+    group: 'An admin',
+    name: 'takes a dream down, and only its author still has it',
+    who: 'dana',
+    setup: reported('dream', OPEN_SKY),
+    sql: `select public.admin_handle_report('dream', '${OPEN_SKY}', 'remove');
+          select (select count(*) from public.dreams where id = '${OPEN_SKY}') as seen, public.admin_reports(true) -> 0 as card`,
+    after: `select visibility, content from public.dreams where id = '${OPEN_SKY}'`,
+    ok: ({ rows, after }) => rows?.[0]?.seen === 0 && rows[0].card.takenDown && rows[0].card.outcome === 'removed'
+      && after?.[0]?.visibility === 'private' && after[0].content === 'Flying.',
+    holds: from('reports'),
+  },
+  {
+    group: 'An admin',
+    name: 'puts it back the way it was, even after taking it down twice',
+    who: 'dana',
+    setup: reported('dream', OPEN_SKY),
+    sql: `select public.admin_handle_report('dream', '${OPEN_SKY}', 'remove');
+          select public.admin_handle_report('dream', '${OPEN_SKY}', 'remove');
+          select public.admin_handle_report('dream', '${OPEN_SKY}', 'put_back')`,
+    after: `select visibility from public.dreams where id = '${OPEN_SKY}'`,
+    ok: ({ error, after }) => !error && after?.[0]?.visibility === 'public',
+    holds: from('reports'),
+  },
+  {
+    group: 'An admin',
+    name: 'deletes a comment that has a reply and a notice, and keeps its text',
+    who: 'dana',
+    setup: `${reported('comment', SAMS_COMMENT)}
+      insert into public.comments (id, dream_id, user_id, content, parent_comment_id)
+        values ('55555555-5555-4555-8555-555555555555', '${OPEN_SKY}', '${ELLEN}', 'Mine too.', '${SAMS_COMMENT}');
+      insert into public.activity (target_user_id, actor_id, type, dream_id, comment_id)
+        values ('${ELLEN}', '${SAM}', 'comment', '${OPEN_SKY}', '${SAMS_COMMENT}');`,
+    sql: `select public.admin_handle_report('comment', '${SAMS_COMMENT}', 'remove');
+          select public.admin_reports(true) -> 0 as card`,
+    after: "select string_agg(content, ',') as comments from public.comments",
+    ok: ({ rows, after }) => rows?.[0]?.card?.snapshot?.content === 'Same sky every time.' && rows[0].card.exists === false
+      && after?.[0]?.comments === 'Mine too.',
+    holds: from('reports'),
+  },
+  {
+    group: 'An admin',
+    name: 'suspends a person, which settles the reports about them',
+    who: 'dana',
+    setup: reported('user', SAM),
+    sql: `select public.admin_set_suspended('${SAM}', true);
+          select public.open_report_count() as open, public.admin_reports(true) -> 0 as card`,
+    after: `select banned_until > now() + interval '50 years' as banned from auth.users where id = '${SAM}'`,
+    ok: ({ rows, after }) => rows?.[0]?.open === 0 && rows[0].card.outcome === 'suspended' && rows[0].card.person.suspended
+      && after?.[0]?.banned === true,
+    holds: from('reports'),
+  },
+  {
+    group: 'An admin',
+    name: 'lets them back in',
+    who: 'dana',
+    setup: reported('user', SAM),
+    sql: `select public.admin_set_suspended('${SAM}', true);
+          select public.admin_set_suspended('${SAM}', false)`,
+    after: `select banned_until from auth.users where id = '${SAM}'`,
+    ok: ({ error, after }) => !error && after?.[0]?.banned_until === null,
+    holds: from('reports'),
+  },
+  {
+    group: 'An admin',
+    name: "can't be suspended",
+    who: 'dana',
+    setup: reported('user', SAM),
+    sql: `select public.admin_set_suspended('${DANA}', true)`,
+    ok: ({ error }) => /admin can't be suspended/.test(error || ''),
+    holds: from('reports'),
+  },
+  {
+    group: 'An admin',
+    name: 'still has the report once the person it is about deletes their account',
+    who: 'dana',
+    setup: `${reported('dream', OPEN_SKY)}
+      delete from public.comments;
+      delete from public.dreams where user_id = '${SAM}';
+      delete from public.profiles where id = '${SAM}';`,
+    sql: 'select public.admin_reports(false) -> 0 as card',
+    ok: (r) => value(r)?.snapshot?.content === 'Flying.' && value(r).exists === false && value(r).person === null,
+    holds: from('reports'),
   },
 ];
 
@@ -776,6 +971,20 @@ try {
   runFile('supabase/rollout/2-profile-privacy-lock.sql', 'Step 2');
   runAll('step 2');
 
+  runFile('supabase/rollout/reports-and-admins.sql', 'reports-and-admins.sql');
+  // A report filed before the file ran comes over once, however often it runs,
+  // and one about nothing real is left behind.
+  psql(`delete from public.reports;
+    update public.profile_private set safety_reports = jsonb_build_array(
+      '{"targetType": "dream", "targetId": "${OPEN_SKY}", "reason": "Spam", "createdAt": "2026-12-09T23:25:50.430Z"}'::jsonb,
+      '{"targetId": "y", "reason": "harassment"}'::jsonb) where id = '${DANA}';`);
+  runFile('supabase/rollout/reports-and-admins.sql', 'reports-and-admins.sql, run a second time');
+  runFile('supabase/rollout/reports-and-admins.sql', 'reports-and-admins.sql, run a third time');
+  const moved = psql("select count(*) || ' ' || min(snapshot ->> 'content') || ' ' || min(created_at at time zone 'utc') from public.reports;").stdout.trim();
+  if (moved !== '1 Flying. 2026-12-09 23:25:50.43') throw new Error(`An old report didn't come over once: ${moved}`);
+  psql('delete from public.reports;');
+  runAll('reports');
+
   // Step 3 waits until nobody has used 1.3.2 for 14 days.
   psql(`select public.note_old_app('${SAM}');`);
   const tooSoon = psql(readFileSync(file('supabase/rollout/3-profile-privacy-close.sql'), 'utf8'));
@@ -807,7 +1016,7 @@ for (const check of checks) {
     group = check.group;
     console.log(`\n${group}${' '.repeat(Math.max(1, 76 - group.length))}${PHASES.map((p) => pad(p, 9)).join(' ')}`);
   }
-  const attack = !/keeps working|next version works|The server/.test(check.group);
+  const attack = !/keeps working|next version works|The server|An admin/.test(check.group);
   const row = PHASES.map((phase) => {
     // For holes, "holds" means closed, so the statement "can read X" is true when it doesn't hold.
     const entry = results.get(check)[phase];
