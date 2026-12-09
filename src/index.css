@@ -940,6 +940,9 @@ html[data-native-platform='ios'] .profile-ai-badge {
 .stream-page > .activity-head,
 .stream-page > .connections-header,
 .stream-page > .connections-tab-group,
+.stream-page > .tab-bar,
+.stream-page > .reports-header,
+.stream-page > .reports-list,
 .stream-page > .profile-dreams {
   margin: 0;
 }

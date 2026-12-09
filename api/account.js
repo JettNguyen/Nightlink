@@ -173,6 +173,9 @@ const checkUsernamePassword = async (username, password, refused) => {
     if (/email not confirmed/i.test(signInError?.message || '')) {
       return { status: 403, json: { error: 'Please confirm your email before signing in.', code: 'email_not_confirmed' } };
     }
+    if (signInError?.code === 'user_banned' || /user is banned/i.test(signInError?.message || '')) {
+      return { status: 403, json: { error: "This account is suspended. If you think that's a mistake, write to support@nightlink.dev.", code: 'account_suspended' } };
+    }
     return refused;
   }
   return {

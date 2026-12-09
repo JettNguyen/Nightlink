@@ -1,0 +1,148 @@
+.reports-header {
+  padding: 0 var(--page-gutter) 0.85rem;
+}
+
+.reports-header h1 {
+  margin-bottom: 0.35rem;
+}
+
+.reports-list {
+  list-style: none;
+  padding: 0;
+}
+
+.report-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.1rem var(--page-gutter);
+  border-bottom: 1px solid var(--border);
+}
+
+.report-person {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 0.75rem;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: var(--fs-base);
+  text-align: left;
+  cursor: pointer;
+}
+
+.report-person:active {
+  opacity: 0.7;
+}
+
+.report-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.report-person-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.report-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.report-handle,
+.report-why,
+.report-kind,
+.report-outcome {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.report-why strong {
+  color: var(--text);
+}
+
+.report-flag {
+  flex-shrink: 0;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  border-radius: 999px;
+  color: #f87171;
+  font-size: var(--fs-xs);
+  line-height: 1;
+}
+
+/* What was reported, set apart from what the page says about it. */
+.report-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding-left: 0.85rem;
+  border-left: 2px solid var(--border);
+}
+
+.report-title {
+  margin: 0;
+  font-size: var(--fs-md);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.report-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.report-link {
+  align-self: flex-start;
+  min-height: 34px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--primary);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.report-link:active {
+  opacity: 0.7;
+}
+
+.report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.report-actions button {
+  min-height: 44px;
+}
+
+.reports-empty {
+  color: var(--text-secondary);
+}
+
+.reports-empty .secondary-btn {
+  margin-top: 0.85rem;
+}
+
+@media (max-width: 520px) {
+  .report-actions button {
+    flex: 1 1 auto;
+  }
+}

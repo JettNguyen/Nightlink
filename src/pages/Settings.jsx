@@ -21,6 +21,7 @@ import {
 } from '../utils/purchases';
 import { ACCOUNT_ENDPOINT, askServerForPlan } from '../utils/accountApi';
 import { fetchOwnProfile } from '../utils/profileReads';
+import { fetchOpenReportCount } from '../services/AdminService';
 import Toast from '../components/Toast';
 import ConfirmModal from '../components/ConfirmModal';
 import ProPlansSheet from '../components/ProPlansSheet';
@@ -168,6 +169,14 @@ export default function Settings({ user }) {
   const { rcCustomerInfo, setRcCustomerInfo } = useRcCustomerInfo();
   const savedRef = useRef(JSON.stringify(DEFAULT_SETTINGS));
   const uid = user?.uid || null;
+  // null for everyone but admins, who get the Reports section.
+  const [openReports, setOpenReports] = useState(null);
+  useEffect(() => {
+    if (!uid) return undefined;
+    let cancelled = false;
+    fetchOpenReportCount().then((count) => { if (!cancelled) setOpenReports(count); });
+    return () => { cancelled = true; };
+  }, [uid]);
   const isNativeIOS = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'ios';
   // The Android app has no server pushes, only alerts the phone makes itself:
   // reminders it schedules, and alerts while the app is open.
@@ -1150,6 +1159,23 @@ export default function Settings({ user }) {
               )}
             </div>
           </section>
+
+          {openReports !== null && (
+            <section className="settings-section">
+              <div className="settings-section-head">
+                <h2>Reports</h2>
+                <p>Dreams, comments and people someone reported. Only admins see this.</p>
+              </div>
+              <div className="settings-section-body">
+                <div className="notification-support">
+                  <span className={`notification-chip${openReports ? ' warn' : ''}`}>
+                    {openReports ? `${openReports} waiting` : 'Nothing waiting'}
+                  </span>
+                </div>
+                <button type="button" className="primary-btn password-btn" onClick={() => navigate('/reports')}>Open reports</button>
+              </div>
+            </section>
+          )}
 
           <section className="settings-section">
             <div className="settings-section-head">

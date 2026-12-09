@@ -8,7 +8,7 @@ const SAM = '6b0f8f8e-2d4c-4b8a-9f43-1c2d3e4f5a61';
 const PASSWORD = 'red-door-1990';
 const SAME_ANSWER = 'We could not sign you in. Check your details and try again.';
 
-const fakes = (t, { anon = true, confirmed = true, dbError = null } = {}) => {
+const fakes = (t, { anon = true, confirmed = true, suspended = false, dbError = null } = {}) => {
   const seen = { lookups: [], signIns: [], logged: [] };
   const admin = {
     from: () => ({
@@ -34,6 +34,7 @@ const fakes = (t, { anon = true, confirmed = true, dbError = null } = {}) => {
       signInWithPassword: async ({ email, password }) => {
         seen.signIns.push(email);
         if (email === 'sam@example.com' && password === PASSWORD) {
+          if (suspended) return { data: { session: null }, error: { code: 'user_banned', message: 'User is banned' } };
           if (!confirmed) return { data: { session: null }, error: { message: 'Email not confirmed' } };
           return { data: { session: { access_token: 'access-sam', refresh_token: 'refresh-sam', user: { id: SAM } } }, error: null };
         }
@@ -90,6 +91,14 @@ test('an unconfirmed email says so, with what to do', async (t) => {
   assert.equal(res.statusCode, 403);
   assert.equal(res.body.code, 'email_not_confirmed');
   assert.match(res.body.error, /confirm your email/);
+});
+
+test('a suspended account says so, and who to write to', async (t) => {
+  fakes(t, { suspended: true });
+  const res = await signIn('sam', PASSWORD);
+  assert.equal(res.statusCode, 403);
+  assert.equal(res.body.code, 'account_suspended');
+  assert.match(res.body.error, /suspended.*support@nightlink\.dev/);
 });
 
 test('without the public key set, it says to sign in with an email instead', async (t) => {

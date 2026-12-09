@@ -37,6 +37,7 @@ const friendlyMsg = (e) => {
   if (msg.includes('username-taken') || msg.includes('already been registered') || msg.includes('User already registered')) return 'That account already exists.';
   if (msg.includes('Invalid login credentials') || msg.includes('invalid_credentials') || msg.includes('username-not-found')) return 'We could not sign you in. Check your details and try again.';
   if (msg.includes('Email not confirmed') || msg.includes('email_not_confirmed')) return 'Please confirm your email before signing in.';
+  if (msg.includes('User is banned') || msg.includes('account_suspended')) return "This account is suspended. If you think that's a mistake, write to support@nightlink.dev.";
   if (msg.includes('not_set_up')) return "Signing in with a username isn't working right now. Sign in with your email instead.";
   if (msg.includes('try_again')) return 'Signing in failed. Try again in a minute.';
   if (msg.includes('identifier-required')) return 'Enter your email or username.';

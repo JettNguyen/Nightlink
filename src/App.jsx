@@ -73,6 +73,7 @@ const DreamInsights = lazy(() => import('./pages/DreamInsights'));
 const TermsOfUse = lazy(() => import('./pages/TermsOfUse'));
 const PrivacyPolicy = lazy(() => import('./pages/PrivacyPolicy'));
 const Support = lazy(() => import('./pages/Support'));
+const Reports = lazy(() => import('./pages/Reports'));
 
 // Pages anyone can open without signing in. They have nothing to refresh, so
 // pull to refresh stays off on them too.
@@ -491,6 +492,13 @@ function AppContent({ user, loading, ready }) {
             <ProtectedRoute user={user}>
               <Suspense fallback={<LazyRouteLoader />}>
                 <Settings user={user} />
+              </Suspense>
+            </ProtectedRoute>
+          } />
+          <Route path="/reports" element={
+            <ProtectedRoute user={user}>
+              <Suspense fallback={<LazyRouteLoader />}>
+                <Reports />
               </Suspense>
             </ProtectedRoute>
           } />

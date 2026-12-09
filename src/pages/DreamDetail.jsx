@@ -1034,9 +1034,12 @@ export default function DreamDetail({ user }) {
           await logActivityEvents(events);
         }
       }
-    } catch {
+    } catch (visibilityError) {
       void triggerErrorHaptic();
-      setError('Could not update visibility.');
+      // The database keeps a dream private once an admin takes it down.
+      setError(/taken down/.test(visibilityError?.message || '')
+        ? "This dream was taken down after a report, so it stays private. If you think that's a mistake, write to support@nightlink.dev."
+        : 'Could not update visibility.');
     } finally {
       setUpdatingVisibility(false);
     }
