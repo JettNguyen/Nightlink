@@ -31,7 +31,7 @@ import { COMMON_EMOJI_REACTIONS, filterEmojiInput } from '../constants/emojiOpti
 import { buildReactionCluster } from '../utils/reactions';
 import { useRcCustomerInfo } from '../contexts/SubscriptionContext';
 import { isProFromCustomerInfo, IS_RC_SUPPORTED } from '../utils/purchases';
-import { askServerForPlan } from '../utils/accountApi';
+import { askServerForPlan, sendReport } from '../utils/accountApi';
 import { fetchOwnProfile, readPublicProfiles } from '../utils/profileReads';
 
 // The wording of each named style lives on the server (api/ai.js), keyed by the
@@ -99,22 +99,7 @@ const resolveAiEndpoint = () => {
   return '/api/ai';
 };
 
-const resolveAccountEndpoint = () => {
-  const configuredEndpoint = (import.meta.env.VITE_ACCOUNT_ENDPOINT || '').trim();
-  if (configuredEndpoint) return configuredEndpoint;
-
-  const configuredApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim();
-  if (configuredApiBase) return `${configuredApiBase.replace(/\/$/, '')}/api/account`;
-
-  if (Capacitor.isNativePlatform()) {
-    return `${DEFAULT_API_ORIGIN}/api/account`;
-  }
-
-  return '/api/account';
-};
-
 const AI_URL = resolveAiEndpoint();
-const ACCOUNT_ENDPOINT = resolveAccountEndpoint();
 const DEFAULT_EMOJI = '💙';
 const ACTIVITY_PRIORITY = { mention: 2, reply: 1, comment: 0 };
 const INITIAL_INSIGHT_STATE = {
@@ -1896,31 +1881,8 @@ export default function DreamDetail({ user }) {
   const submitSafetyReport = useCallback(async ({ targetType, targetId, targetUserId, reason, details }) => {
     if (!viewerId) return;
     const { data: sessionData } = await supabase.auth.getSession();
-    const idToken = sessionData?.session?.access_token;
-    if (!idToken) throw new Error('Please sign in again before reporting.');
-
-    const response = await fetch(ACCOUNT_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${idToken}`
-      },
-      body: JSON.stringify({
-        action: 'report_content',
-        uid: viewerId,
-        targetType,
-        targetId,
-        targetUserId: targetUserId || null,
-        reason,
-        details: details || ''
-      })
-    });
-
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok || !payload?.success) {
-      throw new Error(payload?.error || 'Could not submit report.');
-    }
-  }, [viewerId, user]);
+    await sendReport({ accessToken: sessionData?.session?.access_token, uid: viewerId, targetType, targetId, targetUserId, reason, details });
+  }, [viewerId]);
 
   const closeReportModal = useCallback(() => {
     setReportModal(null);

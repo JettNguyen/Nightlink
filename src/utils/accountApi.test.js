@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { askServerForPlan, CLIENT_SCHEMA, resolveAccountEndpoint, signInWithUsername } from './accountApi.js';
+import { readdirSync, readFileSync } from 'node:fs';
+import { askServerForPlan, CLIENT_SCHEMA, resolveAccountEndpoint, sendReport, signInWithUsername } from './accountApi.js';
 
 const SAM = '6b0f8f8e-2d4c-4b8a-9f43-1c2d3e4f5a61';
 
@@ -54,4 +55,28 @@ test('signing in with a username hands back the tokens, or the reason as the err
   assert.equal(await reason(answer(403, { code: 'email_not_confirmed' })), 'email_not_confirmed');
   assert.equal(await reason(answer(502, null)), 'try_again');
   assert.equal(await reason(async () => { throw new Error('offline'); }), 'try_again');
+});
+
+test('a report goes to the server, and only counts once the server says it saved', async () => {
+  const report = { accessToken: 'token', uid: SAM, targetType: 'dream', targetId: 'd1', targetUserId: 'u1', reason: 'Spam', details: 'from the feed' };
+  const saved = server({ success: true });
+  await sendReport({ ...report, endpoint: resolveAccountEndpoint({}, true), fetchImpl: saved.fetchImpl });
+  assert.equal(saved.sent[0].url, 'https://www.nightlink.dev/api/account', 'inside the apps');
+  assert.equal(saved.sent[0].headers.Authorization, 'Bearer token');
+  assert.deepEqual(saved.sent[0].body, {
+    action: 'report_content', uid: SAM, targetType: 'dream', targetId: 'd1', targetUserId: 'u1', reason: 'Spam', details: 'from the feed',
+  });
+
+  const says = (fetchImpl, extra = {}) => sendReport({ ...report, ...extra, endpoint: '/api/account', fetchImpl }).then(() => 'sent', (error) => error.message);
+  assert.match(await says(server(new Error('Load failed')).fetchImpl), /did not go through/);
+  assert.match(await says(async () => ({ ok: true, json: async () => { throw new SyntaxError('<!doctype html>'); } })), /did not go through/, 'a page instead of an answer');
+  assert.equal(await says(server({ error: 'Try later.' }, { ok: false }).fetchImpl), 'Try later.');
+  assert.match(await says(saved.fetchImpl, { accessToken: undefined }), /sign in again/);
+});
+
+test('no page works out the account address for itself', () => {
+  const pages = new URL('../pages/', import.meta.url);
+  for (const name of readdirSync(pages).filter((file) => file.endsWith('.jsx'))) {
+    assert.doesNotMatch(readFileSync(new URL(name, pages), 'utf8'), /\/api\/account/, name);
+  }
 });

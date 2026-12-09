@@ -94,3 +94,40 @@ export const signInWithUsername = async ({ username, password, endpoint = ACCOUN
   }
   throw new Error(payload?.code || 'try_again');
 };
+
+const REPORT_FAILED = 'Your report did not go through. Check your connection and try again.';
+
+/**
+ * Reports a dream, a comment or a person. Every report goes through here: the
+ * feed and profile pages once worked out the address themselves and got it
+ * wrong inside the iPhone and Android apps, where a bare /api/account is the
+ * app's own files, so nothing reported from them ever arrived.
+ *
+ * Resolves once the server has saved it. Rejects with an Error whose message
+ * can go on screen.
+ */
+export const sendReport = async ({
+  accessToken,
+  uid,
+  targetType,
+  targetId,
+  targetUserId = null,
+  reason,
+  details = '',
+  endpoint = ACCOUNT_ENDPOINT,
+  fetchImpl = fetch,
+}) => {
+  if (!accessToken || !uid) throw new Error('Please sign in again before reporting.');
+  let response;
+  try {
+    response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ action: 'report_content', uid, targetType, targetId, targetUserId, reason, details }),
+    });
+  } catch {
+    throw new Error(REPORT_FAILED);
+  }
+  const payload = await response.json().catch(() => null);
+  if (!response.ok || !payload?.success) throw new Error(payload?.error || REPORT_FAILED);
+};

@@ -8,6 +8,7 @@ import { Capacitor } from '@capacitor/core';
 import { supabase } from '../supabase';
 import { mapProfile, mapDream } from '../utils/mappers';
 import { fetchOwnProfile, readPublicProfiles } from '../utils/profileReads';
+import { sendReport } from '../utils/accountApi';
 import { AVATAR_ICONS, AVATAR_BACKGROUNDS, AVATAR_COLORS, DEFAULT_AVATAR_BACKGROUND, DEFAULT_AVATAR_COLOR, getAvatarIconById } from '../constants/avatarOptions';
 import AvatarDisplay from '../components/AvatarDisplay';
 import SwapText from '../components/SwapText';
@@ -23,24 +24,6 @@ import Toast from '../components/Toast';
 import { ACCOUNT_VISIBILITY, canViewerSeeDream, normalizeAccountVisibility } from '../utils/privacy';
 import './Profile.css';
 import { appUserPropType } from '../propTypes';
-
-const DEFAULT_API_ORIGIN = 'https://www.nightlink.dev';
-
-const resolveAccountEndpoint = () => {
-  const configuredEndpoint = (import.meta.env.VITE_ACCOUNT_ENDPOINT || '').trim();
-  if (configuredEndpoint) return configuredEndpoint;
-
-  const configuredApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim();
-  if (configuredApiBase) return `${configuredApiBase.replace(/\/$/, '')}/api/account`;
-
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    return '/api/account';
-  }
-
-  return `${DEFAULT_API_ORIGIN}/api/account`;
-};
-
-const ACCOUNT_ENDPOINT = resolveAccountEndpoint();
 
 const DEFAULT_REACTION = '💙';
 
@@ -416,25 +399,15 @@ export default function Profile({ user }) {
     setReportBusy(true);
     try {
       const { data: sessionData } = await supabase.auth.getSession();
-      const idToken = sessionData?.session?.access_token;
-      if (!idToken) throw new Error('Please sign in again before reporting.');
-
-      const response = await fetch(ACCOUNT_ENDPOINT, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-        body: JSON.stringify({
-          action: 'report_content',
-          uid: viewerId,
-          targetType: 'user',
-          targetId: targetUserId,
-          targetUserId,
-          reason: reportReason.trim(),
-          details: `Reported profile from @${userData?.username || 'unknown'}`
-        })
+      await sendReport({
+        accessToken: sessionData?.session?.access_token,
+        uid: viewerId,
+        targetType: 'user',
+        targetId: targetUserId,
+        targetUserId,
+        reason: reportReason.trim(),
+        details: `Reported profile from @${userData?.username || 'unknown'}`
       });
-
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok || !payload?.success) throw new Error(payload?.error || 'Could not submit report.');
       setReportModal(false);
       setReportReason('');
       void triggerSuccessHaptic();

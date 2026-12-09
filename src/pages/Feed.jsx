@@ -7,6 +7,7 @@ import { faHeart, faPlus, faComment, faEllipsisVertical } from '@fortawesome/fre
 import { supabase } from '../supabase';
 import { mapDream, mapProfile } from '../utils/mappers';
 import { fetchOwnProfile, readPublicProfiles } from '../utils/profileReads';
+import { sendReport } from '../utils/accountApi';
 import { DEFAULT_AVATAR_BACKGROUND, DEFAULT_AVATAR_COLOR } from '../constants/avatarOptions';
 import AvatarDisplay from '../components/AvatarDisplay';
 import ProBadge from '../components/ProBadge';
@@ -24,19 +25,6 @@ import useRefreshSignal from '../hooks/useRefreshSignal';
 import { triggerLightHaptic, triggerSelectionHaptic, triggerSuccessHaptic, triggerErrorHaptic } from '../utils/haptics';
 import { COMMON_EMOJI_REACTIONS, filterEmojiInput } from '../constants/emojiOptions';
 import { buildReactionCluster } from '../utils/reactions';
-
-const DEFAULT_API_ORIGIN = 'https://www.nightlink.dev';
-
-const resolveAccountEndpoint = () => {
-  const configuredEndpoint = (import.meta.env.VITE_ACCOUNT_ENDPOINT || '').trim();
-  if (configuredEndpoint) return configuredEndpoint;
-  const configuredApiBase = (import.meta.env.VITE_API_BASE_URL || '').trim();
-  if (configuredApiBase) return `${configuredApiBase.replace(/\/$/, '')}/api/account`;
-  if (typeof window !== 'undefined' && window.location?.origin) return '/api/account';
-  return `${DEFAULT_API_ORIGIN}/api/account`;
-};
-
-const ACCOUNT_ENDPOINT = resolveAccountEndpoint();
 
 // Engagement + recency score. Higher = shown first in For You feed.
 const scoreDream = (dream) => {
@@ -348,15 +336,7 @@ export default function Feed({ user }) {
   const submitSafetyReport = useCallback(async ({ targetType, targetId, targetUserId, reason, details }) => {
     if (!viewerId) return;
     const { data: sessionData } = await supabase.auth.getSession();
-    const idToken = sessionData?.session?.access_token;
-    if (!idToken) throw new Error('Please sign in again before reporting.');
-    const response = await fetch(ACCOUNT_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-      body: JSON.stringify({ action: 'report_content', uid: viewerId, targetType, targetId, targetUserId: targetUserId || null, reason, details: details || '' }),
-    });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok || !payload?.success) throw new Error(payload?.error || 'Could not submit report.');
+    await sendReport({ accessToken: sessionData?.session?.access_token, uid: viewerId, targetType, targetId, targetUserId, reason, details });
   }, [viewerId]);
 
   const handleReportDream = useCallback((event, dream) => {
