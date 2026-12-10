@@ -19,6 +19,10 @@ const config: CapacitorConfig = {
       // iOS already shows light ones, because the shell forces dark mode.
       style: 'DARK',
     },
+    PushNotifications: {
+      // Show a push that arrives while the app is open too.
+      presentationOptions: ['banner', 'list', 'sound'],
+    },
     SplashScreen: {
       launchShowDuration: 1800,
       launchAutoHide: true,

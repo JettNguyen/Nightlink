@@ -35,6 +35,16 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // the 0.35 s delayed timer was causing a blank-box flash on in-app navigation.
     }
 
+    // Apple's answer when the page asks for a push token. The push plugin only
+    // hears it through these two posts; without them it waits and gets nothing.
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        NotificationCenter.default.post(name: .capacitorDidRegisterForRemoteNotifications, object: deviceToken)
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        NotificationCenter.default.post(name: .capacitorDidFailToRegisterForRemoteNotifications, object: error)
+    }
+
     func applicationWillTerminate(_ application: UIApplication) {
         // Called when the application is about to terminate. Save data if appropriate. See also applicationDidEnterBackground:.
     }

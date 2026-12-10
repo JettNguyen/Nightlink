@@ -44,33 +44,29 @@ const activityIdToNotificationId = (activityId = '') => {
   return Math.abs(hash) % 2000000000;
 };
 
-const upsertUserPushToken = async (userId, token) => {
+// Puts this phone on the account's push list, in place of `replaces` when Apple
+// has given it a new token. Writes nothing when the list is already right.
+const upsertUserPushToken = async (userId, token, replaces = null) => {
   if (!userId || !token) return;
   const profile = await fetchOwnProfile(userId);
   // Unreadable: writing these back would wipe the other tokens and settings.
   if (!profile) return;
 
   const existingTokens = Array.isArray(profile?.fcm_tokens) ? profile.fcm_tokens : [];
-  const nextTokens = [...new Set([...existingTokens, token])];
+  const listed = existingTokens.includes(token) && (!replaces || replaces === token || !existingTokens.includes(replaces));
+  const enabled = profile.settings?.notificationsEnabled === true;
+  if (listed && enabled) return;
 
-  let pushTimezone = profile?.settings?.pushTimezone;
-  if (!pushTimezone) {
-    try { pushTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch { /* ignore */ }
-  }
-
-  const nextSettings = {
-    ...(profile?.settings || {}),
-    notificationsEnabled: true,
-    ...(pushTimezone ? { pushTimezone } : {}),
-  };
-
-  await supabase
+  // No pushTimezone in settings: with one, the daily-reminders function would
+  // send a morning reminder on top of the one the phone makes itself.
+  const { error } = await supabase
     .from('profiles')
     .update({
-      fcm_tokens: nextTokens,
-      settings: nextSettings,
+      fcm_tokens: [...new Set([...existingTokens.filter((value) => value !== replaces), token])],
+      ...(enabled ? {} : { settings: { ...(profile.settings || {}), notificationsEnabled: true } }),
     })
     .eq('id', userId);
+  if (error) throw error;
 };
 
 const removeUserPushToken = async (userId, token) => {
@@ -159,10 +155,14 @@ export async function requestNotificationPermission(userId) {
       return null;
     }
 
-    const token = await registerNativePushToken();
+    // Without a token the phone still makes its own reminders and alerts.
+    const token = await registerNativePushToken().catch((error) => {
+      console.error('Apple gave this phone no push token', error);
+      return null;
+    });
     if (token) {
-      localStorage.setItem('nightlink_push_token', token);
       await upsertUserPushToken(userId, token);
+      localStorage.setItem('nightlink_push_token', token);
       return token;
     }
     return 'enabled-local-only';
@@ -205,19 +205,33 @@ export async function forgetDeviceOnSignOut(userId) {
 }
 
 /**
- * Puts this phone back on the account's push list after signing in, when the
- * account has notifications on and the phone already allows them. Never asks
- * for permission, and does nothing while this phone is already on the list.
+ * Makes sure this phone is on the account's push list, when the account has
+ * notifications on and the phone already allows them. Never asks for
+ * permission. Runs on every start: Apple can change a phone's token, and the
+ * server drops one that stops working.
  */
 export async function restoreDevicePush(userId) {
   if (!hasNativePush() || !userId) return;
-  if (localStorage.getItem('nightlink_push_token')) return;
   const permission = await PushNotifications.checkPermissions();
   if (permission.receive !== 'granted') return;
   const token = await registerNativePushToken();
   if (!token) return;
+  await upsertUserPushToken(userId, token, localStorage.getItem('nightlink_push_token'));
   localStorage.setItem('nightlink_push_token', token);
-  await upsertUserPushToken(userId, token);
+}
+
+/**
+ * Calls `open` with the page a tapped push is about. A tap that started the app
+ * is held until something listens, so it isn't missed. Returns a way to stop.
+ */
+export function onPushTapped(open) {
+  if (!hasNativePush()) return () => {};
+  const listening = PushNotifications.addListener('pushNotificationActionPerformed', ({ notification }) => {
+    const { type, activityType } = notification?.data || {};
+    if (type === 'report') open('/reports');
+    else if (activityType) open('/activity');
+  });
+  return () => { listening.then((listener) => listener.remove()).catch(() => {}); };
 }
 
 /**
@@ -314,6 +328,8 @@ export async function syncDailyDreamReminder(enabled, hour = 9) {
 
 export async function pushActivityLocalNotification(entry) {
   if (!isNative() || !entry?.id) return;
+  // This phone gets the same alert as a push, which shows while the app is open too.
+  if (hasNativePush() && localStorage.getItem('nightlink_push_token')) return;
 
   const permission = await LocalNotifications.checkPermissions();
   if (permission.display !== 'granted') return;

@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigationType, useParams } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate, useNavigationType, useParams } from 'react-router-dom';
 import { useEffect, useMemo, useRef, useState, Suspense, lazy } from 'react';
 import PropTypes from 'prop-types';
 import { Capacitor } from '@capacitor/core';
@@ -16,7 +16,7 @@ import KeyboardDismiss from './components/KeyboardDismiss';
 import LoadingIndicator from './components/LoadingIndicator';
 import ErrorBoundary from './components/ErrorBoundary';
 import useActivityPreview from './hooks/useActivityPreview';
-import { pushActivityLocalNotification, restoreDevicePush, syncDailyDreamReminder } from './utils/notificationHelpers';
+import { onPushTapped, pushActivityLocalNotification, restoreDevicePush, syncDailyDreamReminder } from './utils/notificationHelpers';
 import { triggerMediumHaptic, triggerSuccessHaptic } from './utils/haptics';
 import { initIosTapFix } from './utils/iosTapFix';
 import { requestRefresh } from './hooks/useRefreshSignal';
@@ -123,6 +123,7 @@ function LegacyRedirect() {
 
 function AppContent({ user, loading, ready }) {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const navigationType = useNavigationType();
   const [termsAccepted, setTermsAccepted] = useState(() => isTermsAccepted());
   const showNav = user && pathname !== '/login' && termsAccepted;
@@ -319,6 +320,12 @@ function AppContent({ user, loading, ready }) {
     activity?.viewerProfile?.settings?.notifyDreamReminders,
     activity?.viewerProfile?.settings?.reminderHour,
   ]);
+
+  // `navigate` is a new function on every page. Listening again each time would
+  // lose the tap that started the app: it arrives during the first redirect.
+  const navigateRef = useRef(navigate);
+  useEffect(() => { navigateRef.current = navigate; }, [navigate]);
+  useEffect(() => (user?.uid ? onPushTapped((path) => navigateRef.current(path)) : undefined), [user?.uid]);
 
   // Signing out takes this phone off the account's push list, so put it back
   // once the account is signed in again with notifications on.
