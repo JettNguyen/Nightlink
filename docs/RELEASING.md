@@ -30,19 +30,39 @@ Set up October 24, 2026, alongside Tempify, which uses the same certificate.
 | Certificate | Apple Distribution: Jett Nguyen, id `DP55FA2P5M`, expires October 24, 2027 |
 | Its private key | Only in `~/Library/Keychains/tempify-signing.keychain-db` on this Mac |
 | That keychain's password | In the login keychain, item `tempify-signing-keychain` (the script reads it) |
-| Profile | `NightLink App Store`, id `YB3YNWHWJN`, for `dev.nightlink`, expires October 24, 2027 |
+| Profile | `NightLink App Store`, id `QB7A998GFW`, for `dev.nightlink`, expires October 24, 2027. Remade December 9, 2026 to add Push Notifications |
 | API key | The shared App Store Connect key at `../asc-api-key.p8` (App Manager) |
 
 The project itself signs automatically, so the archive step uses the development certificate and
-the team development profile already on this Mac. The export then signs by hand with the
-distribution certificate and profile above, because the API key can't use Apple's cloud-managed
-certificates.
+the team development profile, which Xcode remakes with the API key when it's out of date. The
+export then signs by hand with the distribution certificate and profile above, because the API key
+can't use Apple's cloud-managed certificates.
 
 **When they expire,** make a new certificate and profile through the API (a certificate signing
 request from `openssl`, then `POST /v1/certificates` with type `DISTRIBUTION`, then
 `POST /v1/profiles` with type `IOS_APP_STORE`), import the certificate into the same keychain, and
 install the profile in `~/Library/Developer/Xcode/UserData/Provisioning Profiles`. Do it once for
 both apps; they share the certificate.
+
+**Turning on a capability** for `dev.nightlink` (Push Notifications, say) makes every profile for it
+invalid. Delete `NightLink App Store`, make it again the same way, and take the old file out of that
+folder: two with one name confuse the export.
+
+## Pushes
+
+No push reached anyone before 1.4.2. The app had no `aps-environment` entitlement, `AppDelegate`
+never passed Apple's token to the push plugin, and the server sent to Apple's test system.
+
+- `notify` sends follows, comments and reactions. `report-alert` tells admins about new reports;
+  `api/account.js` calls it after saving one. Both are in `supabase/functions`, and a change to either
+  goes live with `npx -y supabase@latest functions deploy <name> --project-ref iogvbtqelbhutfqodwlp --use-api`.
+- The secret `APNS_ENV` is `production`, which is what TestFlight and App Store installs need. An app
+  run from Xcode gets a test token, which that can't reach.
+- A phone joins its account's list (`profiles.fcm_tokens`) each time the app starts, if notifications
+  are on in Settings and allowed on the phone.
+- The morning reminder is made by the phone itself. The `daily-reminders` function still runs every
+  hour but sends nothing, because the app no longer saves the time zone it looks for.
+- On a new simulator Apple may not answer until it has been restarted once.
 
 ## Screenshots
 
