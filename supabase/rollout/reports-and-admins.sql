@@ -30,6 +30,12 @@
 --
 -- 4. Suspending an account is Supabase's own ban. The person can't sign in,
 --    and a phone or browser already signed in stops working within an hour.
+--    Nobody else sees their dreams or comments while it lasts, and their dreams
+--    still waiting on a report are taken down, so those stay down if the person
+--    is let back in.
+--
+-- 5. take_report_alert hands each new report to the report-alert function once,
+--    which pushes it to the admins' iPhones.
 --
 -- Apps can't read or write any of these tables. Admins go through
 -- admin_reports, admin_handle_report and admin_set_suspended, which check
@@ -77,6 +83,8 @@ create table if not exists public.reports (
   handled_by     uuid references public.profiles (id) on delete set null,
   handled_at     timestamptz
 );
+-- When admins' phones were told about it.
+alter table public.reports add column if not exists alerted_at timestamptz;
 
 create index if not exists reports_target_idx on public.reports (target_type, target_id);
 -- Reporting the same thing twice while it waits counts once.
@@ -205,6 +213,103 @@ create trigger dreams_stay_taken_down
 before update of visibility on public.dreams
 for each row execute function public.dreams_stay_taken_down();
 
+-- Makes a dream private and keeps it that way. Only for the admin functions.
+create or replace function public.take_down_dream(p_dream_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_visibility text;
+begin
+  select d.visibility into v_visibility from public.dreams d where d.id = p_dream_id for update;
+  if found then
+    insert into public.takedowns (dream_id, visibility_before, taken_down_by)
+    values (p_dream_id, v_visibility, auth.uid())
+    on conflict (dream_id) do nothing;
+    update public.dreams set visibility = 'private' where id = p_dream_id;
+  end if;
+end;
+$$;
+
+-- ── What a suspended person posted is hidden ─────────────────────────────────
+
+-- The row rules below call this for signed-out visitors too, so everyone may
+-- run it.
+create or replace function public.is_suspended(p_user uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (select 1 from auth.users u where u.id = p_user and u.banned_until > now())
+$$;
+
+-- Restrictive, so these only ever take away from what the other read rules
+-- allow, whichever version of those is in.
+drop policy if exists dreams_hide_suspended on public.dreams;
+create policy dreams_hide_suspended on public.dreams
+  as restrictive for select
+  using (auth.uid() = user_id or not public.is_suspended(user_id));
+
+drop policy if exists comments_hide_suspended on public.comments;
+create policy comments_hide_suspended on public.comments
+  as restrictive for select
+  using (auth.uid() = user_id or not public.is_suspended(user_id));
+
+-- ── Telling admins' phones ───────────────────────────────────────────────────
+
+-- What the next push should say, or null when there's nothing new to send.
+-- Each report is handed out once, and more reports about something already
+-- waiting don't buzz again. At most 10 pushes an hour, so someone reporting
+-- everything in sight can't fill a phone; what's left goes in the next one.
+create or replace function public.take_report_alert()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_new   integer;
+  v_alert jsonb;
+begin
+  -- One at a time, so two reports at once can't both take the same ones.
+  perform pg_advisory_xact_lock(hashtext('take_report_alert'));
+  if (select count(distinct r.alerted_at) from public.reports r where r.alerted_at > now() - interval '1 hour') >= 10 then
+    return null;
+  end if;
+
+  with taken as (
+    update public.reports r set alerted_at = now()
+    where r.status = 'open' and r.alerted_at is null
+    returning r.target_type, r.target_id, r.target_user_id, r.reason, r.created_at
+  ), fresh as (
+    select t.* from taken t
+    where not exists (
+      select 1 from public.reports e
+      where e.target_type = t.target_type and e.target_id = t.target_id and e.status = 'open' and e.alerted_at is not null
+    )
+  )
+  select count(distinct (f.target_type, f.target_id)),
+         (array_agg(jsonb_build_object(
+           'targetType', f.target_type,
+           'reason', f.reason,
+           'username', (select p.username from public.profiles p where p.id = f.target_user_id)
+         ) order by f.created_at desc))[1]
+  into v_new, v_alert
+  from fresh f;
+
+  if v_new = 0 then
+    return null;
+  end if;
+  return v_alert || jsonb_build_object(
+    'new', v_new,
+    'waiting', (select count(distinct (r.target_type, r.target_id)) from public.reports r where r.status = 'open'));
+end;
+$$;
+
 -- ── For admins ───────────────────────────────────────────────────────────────
 
 create or replace function public.is_admin()
@@ -310,13 +415,7 @@ begin
   end if;
 
   if p_action = 'remove' and p_target_type = 'dream' then
-    select d.visibility into v_visibility from public.dreams d where d.id = p_target_id for update;
-    if found then
-      insert into public.takedowns (dream_id, visibility_before, taken_down_by)
-      values (p_target_id, v_visibility, auth.uid())
-      on conflict (dream_id) do nothing;
-      update public.dreams set visibility = 'private' where id = p_target_id;
-    end if;
+    perform public.take_down_dream(p_target_id);
   elsif p_action = 'remove' and p_target_type = 'comment' then
     update public.comments set parent_comment_id = null, parent_comment_user_id = null where parent_comment_id = p_target_id;
     delete from public.activity where comment_id = p_target_id;
@@ -339,8 +438,9 @@ begin
 end;
 $$;
 
--- Suspends an account or lets it back in. Suspending settles the reports about
--- the person; reports about what they posted are still decided one by one.
+-- Suspends an account or lets it back in. Suspending settles every report about
+-- the person and what they posted, and takes down their dreams that were still
+-- waiting. Letting them back in brings back everything that wasn't taken down.
 create or replace function public.admin_set_suspended(p_user_id uuid, p_suspended boolean)
 returns void
 language plpgsql
@@ -365,13 +465,24 @@ begin
     raise exception 'That account no longer exists.';
   end if;
 
-  update public.reports
+  if not p_suspended then
+    return;
+  end if;
+
+  perform public.take_down_dream(d.id)
+  from public.dreams d
+  where d.user_id = p_user_id and exists (
+    select 1 from public.reports r where r.target_type = 'dream' and r.target_id = d.id and r.status = 'open'
+  );
+
+  update public.reports r
   set status = 'closed',
-      outcome = case when p_suspended then 'suspended' else 'kept' end,
+      outcome = case when exists (select 1 from public.takedowns t where r.target_type = 'dream' and t.dream_id = r.target_id)
+        then 'removed' else 'suspended' end,
       handled_by = auth.uid(),
       handled_at = now()
-  where target_type = 'user' and target_id = p_user_id
-    and (p_suspended or outcome = 'suspended');
+  where (r.target_type = 'user' and r.target_id = p_user_id)
+     or (r.target_user_id = p_user_id and r.status = 'open');
 end;
 $$;
 
@@ -379,6 +490,9 @@ revoke execute on function
   public.report_target(text, uuid),
   public.add_safety_report(uuid, jsonb),
   public.dreams_stay_taken_down(),
+  public.take_down_dream(uuid),
+  public.is_suspended(uuid),
+  public.take_report_alert(),
   public.is_admin(),
   public.open_report_count(),
   public.admin_reports(boolean),
@@ -386,7 +500,12 @@ revoke execute on function
   public.admin_set_suspended(uuid, boolean)
 from public, anon, authenticated;
 
-grant execute on function public.report_target(text, uuid), public.add_safety_report(uuid, jsonb) to service_role;
+grant execute on function
+  public.report_target(text, uuid),
+  public.add_safety_report(uuid, jsonb),
+  public.take_report_alert()
+to service_role;
+grant execute on function public.is_suspended(uuid) to anon, authenticated, service_role;
 grant execute on function
   public.is_admin(),
   public.open_report_count(),

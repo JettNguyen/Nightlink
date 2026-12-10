@@ -105,7 +105,7 @@ export default function Reports() {
     const open = expanded.has(key);
     const dreamId = entry.targetType === 'dream' ? entry.targetId : snapshot.dreamId;
     const canOpenDream = entry.exists && !entry.takenDown && dreamId
-      && (entry.targetType === 'comment' || ['public', 'anonymous'].includes(entry.visibility));
+      && (entry.targetType === 'comment' || (!person?.suspended && ['public', 'anonymous'].includes(entry.visibility)));
 
     return (
       <li key={key} className="report-entry">

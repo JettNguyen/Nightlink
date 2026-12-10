@@ -30,6 +30,7 @@ export const reporterSummary = (reports = []) => {
 export const outcomeLabel = (entry) => {
   if (entry.outcome === 'suspended') return entry.person?.suspended ? 'Account suspended' : 'Account let back in';
   if (entry.outcome === 'removed') return entry.targetType === 'comment' ? 'Comment deleted' : 'Taken down';
+  if (entry.person?.suspended && entry.exists && entry.targetType !== 'user') return 'Hidden while the account is suspended';
   return entry.targetType === 'user' ? 'No action taken' : 'Left up';
 };
 
@@ -50,7 +51,7 @@ export const reportActions = (entry, closed = false) => {
     // Reported again by someone who still had it open.
     if (!closed) actions.push({ action: 'remove', label: 'Keep it down' });
   } else {
-    if (!closed) actions.push({ action: 'keep', label: 'Leave it up' });
+    if (!closed) actions.push({ action: 'keep', label: person?.suspended ? 'Mark as done' : 'Leave it up' });
     actions.push({ action: 'remove', label: targetType === 'comment' ? 'Delete comment' : 'Take it down', danger: true });
   }
 
@@ -69,7 +70,7 @@ export const confirmFor = (entry, action) => {
     return { title: 'Take this dream down?', message: `Only ${who} will still see it, in their journal, and they can't share it again. You can put it back later.`, confirmLabel: 'Take it down' };
   }
   if (action === 'suspend') {
-    return { title: `Suspend ${who}?`, message: "They can't sign in, and any phone or browser they're using stops working within an hour. Their posts stay up unless you take them down. You can let them back in later.", confirmLabel: 'Suspend account' };
+    return { title: `Suspend ${who}?`, message: "Everything they've posted is hidden from everyone else right away, and any dream of theirs waiting here is taken down. They're signed out within an hour and can't sign back in. If you let them back in later, the hidden posts come back.", confirmLabel: 'Suspend account' };
   }
   return null;
 };
@@ -77,8 +78,8 @@ export const confirmFor = (entry, action) => {
 const DONE_MESSAGES = {
   keep: 'Marked as done.',
   put_back: "It's back up.",
-  suspend: 'Account suspended.',
-  restore: 'They can sign in again.',
+  suspend: 'Account suspended and posts hidden.',
+  restore: 'They can sign in again. Anything you took down stays down.',
 };
 
 export const doneMessage = (entry, action) => (

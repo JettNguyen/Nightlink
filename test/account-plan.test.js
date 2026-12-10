@@ -86,6 +86,7 @@ const withFakes = (t, options) => {
   const supabase = fakeSupabase(options);
   t.mock.method(accountRoute.deps, 'getSupabaseAdmin', () => supabase.admin);
   t.mock.method(aiRoute.deps, 'getSupabaseAdmin', () => supabase.admin);
+  t.mock.method(accountRoute.deps, 'fetch', async () => ({ ok: true }));
   t.mock.method(console, 'error', () => {});
   const saved = { comp: process.env.PREMIUM_EMAILS, rc: process.env.REVENUECAT_SECRET_KEY };
   process.env.PREMIUM_EMAILS = COMP_LIST;
@@ -236,6 +237,21 @@ test('a report goes to add_safety_report, where only the server reads it', async
   assert.deepEqual([report.p_report.targetType, report.p_report.targetId, report.p_report.targetUserId, report.p_report.reporterId], ['comment', 'c9', DANA, SAM]);
   assert.equal(report.p_report.details.length, 400);
   assert.deepEqual(supabase.profiles[SAM].settings, {}, 'nothing written to settings');
+});
+
+test("a saved report is passed on to the admins' phones, and a failure there isn't the reporter's problem", async (t) => {
+  withFakes(t, { rows: { [SAM]: { settings: {}, subscription: { tier: 'free' } } } });
+  const report = { action: 'report_content', uid: SAM, targetType: 'dream', targetId: 'd1', reason: 'Spam' };
+  const asked = [];
+  t.mock.method(accountRoute.deps, 'fetch', async (url, options) => {
+    asked.push([url.split('/functions/')[1], options.method, options.headers.Authorization, options.body]);
+    return { ok: true };
+  });
+  assert.equal((await call(report)).statusCode, 200);
+  assert.deepEqual(asked, [['v1/report-alert', 'POST', 'Bearer token-sam', undefined]]);
+
+  t.mock.method(accountRoute.deps, 'fetch', async () => { throw new Error('timed out'); });
+  assert.deepEqual((await call(report)).body, { success: true });
 });
 
 test("the AI route's tier uses the comp list the same way", async (t) => {

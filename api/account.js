@@ -184,6 +184,22 @@ const checkUsernamePassword = async (username, password, refused) => {
   };
 };
 
+// Pushes a new report to the admins' iPhones (supabase/functions/report-alert).
+// The report is saved by now, so nothing that goes wrong here is the reporter's
+// problem. Waited for, because Vercel stops the function once it has answered.
+const alertAdmins = async (authorization) => {
+  try {
+    const res = await deps.fetch(`${process.env.SUPABASE_URL}/functions/v1/report-alert`, {
+      method: 'POST',
+      headers: { Authorization: authorization },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) console.error('report-alert failed:', res.status);
+  } catch (error) {
+    console.error('report-alert failed:', error?.message || error);
+  }
+};
+
 // Before step 1 of the rollout: reports go in the reporter's own settings, as
 // they always did.
 const addReportToSettings = async (admin, uid, report) => {
@@ -280,6 +296,8 @@ module.exports = async function handler(req, res) {
       if (reportError) {
         if (!billing.isMissingFunction(reportError)) throw reportError;
         await addReportToSettings(admin, uid, reportRecord);
+      } else {
+        await alertAdmins(req.headers.authorization);
       }
 
       return res.status(200).json({ success: true });

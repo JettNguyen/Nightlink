@@ -22,12 +22,14 @@ test('something already gone only needs marking as done, and an admin is never o
   assert.deepEqual(labels({ ...dream, exists: false, person: null }), ['Mark as done']);
   assert.deepEqual(labels({ ...dream, exists: false, person: null }, true), []);
   assert.deepEqual(labels({ ...dream, person: { ...sam, admin: true } }), ['Leave it up', 'Take it down']);
+  assert.deepEqual(labels({ ...dream, person: { ...sam, suspended: true } }), ['Mark as done', 'Take it down', 'Let them back in']);
 });
 
 test('anything other people notice is asked about first', () => {
   assert.match(confirmFor(dream, 'remove').message, /@sam .*can put it back/);
   assert.match(confirmFor({ ...dream, targetType: 'comment' }, 'remove').message, /can't be brought back/);
   assert.match(confirmFor(dream, 'suspend').title, /@sam/);
+  assert.match(confirmFor(dream, 'suspend').message, /hidden from everyone else.*waiting here is taken down.*hidden posts come back/);
   for (const action of ['keep', 'put_back', 'restore']) assert.equal(confirmFor(dream, action), null);
 });
 
@@ -42,5 +44,8 @@ test('how it ended says what is true now', () => {
   assert.equal(outcomeLabel({ ...dream, outcome: 'removed' }), 'Taken down');
   assert.equal(outcomeLabel({ ...dream, outcome: 'kept' }), 'Left up');
   assert.equal(outcomeLabel({ ...dream, targetType: 'user', outcome: 'suspended', person: { ...sam, suspended: true } }), 'Account suspended');
+  assert.equal(outcomeLabel({ ...dream, outcome: 'kept', person: { ...sam, suspended: true } }), 'Hidden while the account is suspended');
+  assert.equal(outcomeLabel({ ...dream, outcome: 'removed', takenDown: true, person: { ...sam, suspended: true } }), 'Taken down');
+  assert.equal(outcomeLabel({ ...dream, targetType: 'comment', outcome: 'suspended' }), 'Account let back in');
   assert.equal(doneMessage({ ...dream, targetType: 'comment' }, 'remove'), 'Comment deleted.');
 });

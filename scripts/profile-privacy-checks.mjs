@@ -80,6 +80,14 @@ const takenDown = (dreamId) => `do $$ begin
       perform public.admin_handle_report('dream', '${dreamId}', 'remove');
     end if;
   end $$;`;
+// Dana suspends someone, or lets them back in, the same way.
+const suspended = (person, yes = true) => `do $$ begin
+    if to_regclass('public.admins') is not null then
+      insert into public.admins (user_id) values ('${DANA}') on conflict do nothing;
+      perform set_config('request.jwt.claims', '{"sub": "${DANA}", "role": "authenticated"}', true);
+      perform public.admin_set_suspended('${person}', ${yes});
+    end if;
+  end $$;`;
 
 // ── The checks ───────────────────────────────────────────────────────────────
 // sql:   what runs as `who`. Its rows come back as `rows`.
@@ -817,6 +825,21 @@ const checks = [
   },
   {
     group: 'An admin',
+    name: 'suspends a person, which settles the reports about what they posted',
+    who: 'dana',
+    setup: `${reported('dream', OPEN_SKY)}
+      ${reported('comment', SAMS_COMMENT)}`,
+    sql: `select public.admin_set_suspended('${SAM}', true);
+          select public.open_report_count() as open, public.admin_reports(true) as list`,
+    ok: ({ rows }) => {
+      const card = (type) => rows[0].list.find((entry) => entry.targetType === type);
+      return rows[0].open === 0 && card('dream').outcome === 'removed' && card('dream').takenDown
+        && card('comment').outcome === 'suspended' && card('comment').exists;
+    },
+    holds: from('reports'),
+  },
+  {
+    group: 'An admin',
     name: 'still has the report once the person it is about deletes their account',
     who: 'dana',
     setup: `${reported('dream', OPEN_SKY)}
@@ -825,6 +848,103 @@ const checks = [
       delete from public.profiles where id = '${SAM}';`,
     sql: 'select public.admin_reports(false) -> 0 as card',
     ok: (r) => value(r)?.snapshot?.content === 'Flying.' && value(r).exists === false && value(r).person === null,
+    holds: from('reports'),
+  },
+
+  // What suspending someone does to what they posted.
+  ...['anon', 'ellen'].map((who) => ({
+    group: 'A suspended person',
+    name: `has dreams and comments that ${who === 'anon' ? 'signed-out visitors' : 'their followers'} no longer see`,
+    who,
+    setup: suspended(SAM),
+    sql: `select (select count(*) from public.dreams where user_id = '${SAM}') as dreams,
+                 (select count(*) from public.comments where user_id = '${SAM}') as comments`,
+    // Signed out, step 3 closes dreams altogether.
+    ok: (r) => denied(r) || (!r.error && r.rows[0].dreams === 0 && r.rows[0].comments === 0),
+    holds: from('reports'),
+  })),
+  {
+    group: 'A suspended person',
+    name: 'still has their own until the phone signs out',
+    who: 'sam',
+    setup: suspended(SAM),
+    sql: `select (select count(*) from public.dreams where user_id = '${SAM}') as dreams,
+                 (select count(*) from public.comments where user_id = '${SAM}') as comments`,
+    ok: ({ error, rows }) => !error && rows[0].dreams === 2 && rows[0].comments === 1,
+    holds: all(true),
+  },
+  {
+    group: 'A suspended person',
+    name: "doesn't take anyone else's dreams with them",
+    who: 'dana',
+    setup: suspended(SAM),
+    sql: 'select title from public.dreams',
+    ok: ({ error, rows }) => !error && rows.some((row) => row.title === 'Falling'),
+    holds: all(true),
+  },
+  {
+    group: 'A suspended person',
+    name: 'let back in, has everything back but the dream that was reported',
+    who: 'ellen',
+    setup: `${reported('dream', OPEN_SKY)}
+      ${reported('comment', SAMS_COMMENT)}
+      ${suspended(SAM)}
+      ${suspended(SAM, false)}`,
+    sql: 'select title, visibility from public.dreams',
+    after: `select count(*) as comments from public.comments where user_id = '${SAM}'`,
+    ok: ({ error, rows, after }) => !error && rows.length === 1 && rows[0].title === 'Red door' && after[0].comments === 1,
+    holds: from('reports'),
+  },
+
+  // What goes to admins' phones.
+  ...['anon', 'ellen', 'dana'].map((who) => ({
+    group: 'A report alert',
+    name: `can't be taken by ${{ anon: 'someone signed out', ellen: 'someone signed in', dana: "an admin's own app" }[who]}`,
+    who,
+    setup: reported('dream', OPEN_SKY),
+    sql: 'select public.take_report_alert()',
+    ok: ({ error }) => Boolean(error),
+    holds: all(true),
+  })),
+  {
+    group: 'A report alert',
+    name: 'goes out once, and not again for something already waiting',
+    who: 'service',
+    setup: reported('dream', OPEN_SKY),
+    sql: `create temp table first_alert as select public.take_report_alert() as alert;
+          select public.add_safety_report('${DANA}', '{"targetType": "dream", "targetId": "${OPEN_SKY}", "reason": "Violence"}');
+          select (select alert from first_alert) as first, public.take_report_alert() as second`,
+    ok: ({ error, rows }) => !error && rows[0].second === null
+      && JSON.stringify(Object.entries(rows[0].first).sort()) === JSON.stringify(Object.entries({
+        targetType: 'dream', reason: 'Spam', username: 'Sam', new: 1, waiting: 1,
+      }).sort()),
+    holds: from('reports'),
+  },
+  {
+    group: 'A report alert',
+    name: 'covers everything new at once',
+    who: 'service',
+    setup: `${reported('dream', OPEN_SKY)}
+      ${reported('user', SAM)}
+      ${reported('user', SAM, DANA)}`,
+    sql: 'select public.take_report_alert() as alert',
+    ok: (r) => value(r).new === 2 && value(r).waiting === 2,
+    holds: from('reports'),
+  },
+  {
+    group: 'A report alert',
+    name: 'waits after 10 in an hour, and nothing is lost',
+    who: 'service',
+    setup: `${reported('dream', OPEN_SKY)}
+      do $$ begin
+        if to_regclass('public.admins') is not null then
+          insert into public.reports (target_type, target_id, reason, status, alerted_at)
+          select 'user', gen_random_uuid(), 'Spam', 'closed', now() - n * interval '1 minute' from generate_series(1, 10) n;
+        end if;
+      end $$;`,
+    sql: 'select public.take_report_alert() as alert',
+    after: "select count(*) as untold from public.reports where status = 'open' and alerted_at is null",
+    ok: ({ error, rows, after }) => !error && rows[0].alert === null && after[0].untold === 1,
     holds: from('reports'),
   },
 ];
@@ -1016,7 +1136,7 @@ for (const check of checks) {
     group = check.group;
     console.log(`\n${group}${' '.repeat(Math.max(1, 76 - group.length))}${PHASES.map((p) => pad(p, 9)).join(' ')}`);
   }
-  const attack = !/keeps working|next version works|The server|An admin/.test(check.group);
+  const attack = !/keeps working|next version works|The server|An admin|A suspended person|A report alert/.test(check.group);
   const row = PHASES.map((phase) => {
     // For holes, "holds" means closed, so the statement "can read X" is true when it doesn't hold.
     const entry = results.get(check)[phase];
