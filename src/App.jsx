@@ -32,6 +32,7 @@ import {
   isProFromCustomerInfo,
 } from './utils/purchases';
 import { askServerForPlan } from './utils/accountApi';
+import { createSessionCatchUp } from './utils/sessionCatchUp';
 import { fetchOwnProfile } from './utils/profileReads';
 
 // Every full-screen overlay in the app. Pull-to-refresh reloads the page, so it
@@ -663,21 +664,26 @@ function App() {
   }, [user?.uid]);
 
   useEffect(() => {
+    // Supabase reports one sign-in up to three times as the app starts; this
+    // keeps the profile check and the plan question to one each.
+    const catchUpAccount = createSessionCatchUp({
+      checkProfile: ensureProfile,
+      askForPlan: async (session) => {
+        const tier = await syncSubscriptionTier(session);
+        setAccountTier(tier);
+        return tier !== null;
+      },
+    });
+
     supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) {
-        ensureProfile(session).catch(console.error);
-        syncSubscriptionTier(session).then(setAccountTier).catch(console.error);
-      }
+      catchUpAccount(session);
       setUser(buildNormalizedUser(session));
       setLoading(false);
       setReady(true);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session) {
-        ensureProfile(session).catch(console.error);
-        syncSubscriptionTier(session).then(setAccountTier).catch(console.error);
-      }
+      catchUpAccount(session);
       setUser(buildNormalizedUser(session));
       setLoading(false);
       setReady(true);
